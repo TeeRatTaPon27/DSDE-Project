@@ -52,6 +52,7 @@
 
 import streamlit as st
 import pandas as pd
+import ast
 import re
 import time
 from sklearn.cluster import DBSCAN
@@ -156,6 +157,11 @@ def load_data_with_progress():
         parts = re.split(r'\s*,\s*', value)
         return [p.strip() for p in parts if p.strip()]
     df["type_list"] = df["type"].apply(parse_type)
+
+    # CSV เก็บ organization_list เป็นข้อความ เช่น "['เขตสาทร']" ต้องแปลงกลับเป็น list
+    # ไม่เช่นนั้นตัวกรอง "เลือกหลายองค์กร" จะไม่มีตัวเลือก
+    org_lists = {text: ast.literal_eval(text) for text in df["organization_list"].dropna().unique()}
+    df["organization_list"] = df["organization_list"].apply(lambda text: org_lists.get(text, []))
     time.sleep(0.3)
 
     # STEP 3: explode rows
@@ -338,7 +344,7 @@ def create_pm25_map():
 # ---------------------------
 def find_nearest_pm25(pm25_data, lat, lon, date, radius_km=2.0):
     """
-    หาค่า PM2.5 เฉลี่ยจากสถานีตรวจวัดใกล้เคียง
+    หาค่า PM2.5 เฉลี่ยจากจุดข้อมูลใกล้เคียง
     radius_km: รัศมีการค้นหาเป็นกิโลเมตร
     """
     # แปลงระยะทาง (ประมาณ)
@@ -358,13 +364,13 @@ def find_nearest_pm25(pm25_data, lat, lon, date, radius_km=2.0):
         (same_day_data['lon'] - lon) ** 2
     )
     
-    # หาสถานีที่ใกล้ที่สุดในรัศมีที่กำหนด
+    # หาจุดข้อมูลที่อยู่ในรัศมีที่กำหนด
     nearby_stations = same_day_data[same_day_data['distance'] <= radius_deg]
     
     if len(nearby_stations) == 0:
         return None
     
-    # คืนค่า PM2.5 เฉลี่ยจากสถานีใกล้เคียง
+    # คืนค่า PM2.5 เฉลี่ยจากจุดข้อมูลใกล้เคียง
     return nearby_stations['pm2_5'].mean()
 
 # ---------------------------
@@ -920,7 +926,7 @@ with tab_pm25:
         with st.spinner("กำลังวิเคราะห์ข้อมูล PM2.5 และข้อร้องเรียน..."):
             
             # ========================================
-            # 1. กรองข้อมูล PM2.5 จากสถานีตรวจวัด
+            # 1. กรองข้อมูล PM2.5 จากแบบจำลอง Open-Meteo
             # ========================================
             pm25_filtered = pm25_df.copy()
             
@@ -976,9 +982,9 @@ with tab_pm25:
             
             with col1:
                 st.metric("📅 ปีที่วิเคราะห์", selected_year)
-                st.metric("📈 จำนวนรายการ PM2.5 (สถานี)", f"{len(pm25_filtered):,}")
+                st.metric("📈 จำนวนรายการ PM2.5 (แบบจำลอง)", f"{len(pm25_filtered):,}")
                 avg_pm25 = pm25_filtered['pm2_5'].mean()
-                st.metric("🌫️ ค่า PM2.5 เฉลี่ย (สถานี)", f"{avg_pm25:.1f} µg/m³")
+                st.metric("🌫️ ค่า PM2.5 เฉลี่ย (แบบจำลอง)", f"{avg_pm25:.1f} µg/m³")
             
             with col2:
                 quarter_text = f"ไตรมาส {selected_quarter}" if selected_quarter != "ทั้งหมด" else "ทั้งหมด"
@@ -1017,7 +1023,7 @@ with tab_pm25:
                     pm25_daily,
                     x='date_dt',
                     y='pm2_5',
-                    title=f'ค่า PM2.5 เฉลี่ยรายวัน จากสถานีตรวจวัด ({selected_year})',
+                    title=f'ค่า PM2.5 เฉลี่ยรายวัน จากแบบจำลอง Open-Meteo ({selected_year})',
                     labels={'date_dt': 'วันที่', 'pm2_5': 'PM2.5 (µg/m³)'},
                     markers=True
                 )
@@ -1075,7 +1081,7 @@ with tab_pm25:
             if apply_pm25_filter or not st.session_state.pm25_analysis_done:
                 with st.spinner("กำลังประมวลผลข้อมูลสำหรับแผนที่..."):
                     # ========================================
-                    # 1. กรองข้อมูล PM2.5 จากสถานี
+                    # 1. กรองข้อมูล PM2.5 จากแบบจำลอง Open-Meteo
                     # ========================================
                     pm25_filtered_local = pm25_df.copy()
                     
@@ -1126,7 +1132,7 @@ with tab_pm25:
                     # 3. ประมวลผลข้อมูลสำหรับแผนที่
                     # ========================================
                     if len(pm25_filtered_local) > 0:
-                        st.info(f"ข้อมูล PM2.5 จากสถานี: {len(pm25_filtered_local):,} จุด")
+                        st.info(f"ข้อมูล PM2.5 จากแบบจำลอง Open-Meteo: {len(pm25_filtered_local):,} จุด")
                         st.info(f"ข้อมูลข้อร้องเรียน PM2.5: {len(complaints_filtered_local):,} จุด")
                         
                         # 🔥 **เก็บจุดดิบ PM2.5**
@@ -1156,7 +1162,7 @@ with tab_pm25:
                         
                         st.success(f"✅ ประมวลผลข้อมูลสำเร็จ: {len(pm25_points_raw_data):,} จุดดิบ | {len(pm25_grid_agg):,} เซลล์กริด")
                     else:
-                        st.warning("ไม่มีข้อมูล PM2.5 จากสถานีตามเงื่อนไขที่เลือก")
+                        st.warning("ไม่มีข้อมูล PM2.5 จากแบบจำลองตามเงื่อนไขที่เลือก")
                         st.session_state.pm25_points_raw = None
                         st.session_state.pm25_grid_processed = None
                         st.session_state.complaints_data_processed = None
